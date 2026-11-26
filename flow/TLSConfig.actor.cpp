@@ -29,11 +29,13 @@ TLSPolicy::~TLSPolicy() {}
 #include <cstring>
 #include <exception>
 #include <map>
+#include <memory>
 #include <set>
 #include <openssl/objects.h>
 #include <openssl/bio.h>
 #include <openssl/err.h>
 #include <openssl/pem.h>
+#include <openssl/ssl.h>
 #include <openssl/x509.h>
 #include <openssl/x509v3.h>
 #include <openssl/x509_vfy.h>
@@ -74,6 +76,16 @@ std::string LoadedTLSConfig::getPassword() const {
 	return envPassword;
 }
 
+std::string LoadedTLSConfig::getMinVersion() const {
+	if (tlsMinVersion.size()) {
+		return tlsMinVersion;
+	}
+
+	std::string envMinVersion;
+	platform::getEnvironmentVar("FDB_TLS_MIN_VERSION", envMinVersion);
+	return envMinVersion;
+}
+
 void LoadedTLSConfig::print(FILE* fp) {
 	int num_certs = 0;
 	boost::asio::ssl::context context(boost::asio::ssl::context::tls);
@@ -106,8 +118,45 @@ void LoadedTLSConfig::print(FILE* fp) {
 	X509_STORE_CTX_free(store_ctx);
 }
 
+static bool setTLSMinProtocolVersion(SSL_CTX* sslCtx, const std::string& version) {
+	std::unique_ptr<SSL_CONF_CTX, decltype(&SSL_CONF_CTX_free)> confCtx(SSL_CONF_CTX_new(), &SSL_CONF_CTX_free);
+	if (!confCtx)
+		return false;
+	SSL_CONF_CTX_set_flags(confCtx.get(), SSL_CONF_FLAG_FILE);
+	SSL_CONF_CTX_set_ssl_ctx(confCtx.get(), sslCtx);
+	return SSL_CONF_cmd(confCtx.get(), "MinProtocol", version.c_str()) > 0 && SSL_CONF_CTX_finish(confCtx.get()) > 0;
+}
+
 void ConfigureSSLContext(const LoadedTLSConfig& loaded, boost::asio::ssl::context& context) {
 	try {
+		SSL_CTX* sslCtx = context.native_handle();
+		// Boost.Asio's context::tls sets the minimum protocol version to TLS 1.0
+		// after SSL_CTX_new has applied the OpenSSL system defaults. Reapply the
+		// system_default section so settings such as MinProtocol, MaxProtocol and
+		// CipherString from openssl.cnf are honored for FDB connections.
+		if (SSL_CTX_config(sslCtx, "system_default") != 1) {
+			// A missing system_default section is not an error. Keep Boost's TLS 1.0
+			// floor and clear the error queue entry produced by SSL_CTX_config.
+			ERR_clear_error();
+		}
+		const int systemMin = SSL_CTX_get_min_proto_version(sslCtx);
+
+		const std::string configuredMin = loaded.getMinVersion();
+		if (!configuredMin.empty() && !setTLSMinProtocolVersion(sslCtx, configuredMin)) {
+			TraceEvent(SevError, "TLSMinVersionConfigureError").detail("MinVersion", configuredMin);
+			ERR_clear_error();
+			throw tls_error();
+		}
+
+		// Stricter of: Boost's TLS 1.0 floor, system policy, explicit config.
+		auto minVersion = std::max(
+		    { static_cast<int>(TLS1_VERSION), systemMin, static_cast<int>(SSL_CTX_get_min_proto_version(sslCtx)) });
+		if (SSL_CTX_set_min_proto_version(sslCtx, minVersion) != 1) {
+			TraceEvent(SevError, "TLSMinVersionSetError").detail("MinVersion", minVersion);
+			ERR_clear_error();
+			throw tls_error();
+		}
+
 		context.set_options(boost::asio::ssl::context::default_workarounds);
 		auto verifyFailIfNoPeerCert = boost::asio::ssl::verify_fail_if_no_peer_cert;
 		// Servers get to accept connections without peer certs as "untrusted" clients
@@ -251,6 +300,7 @@ LoadedTLSConfig TLSConfig::loadSync() const {
 	}
 
 	loaded.tlsPassword = tlsPassword;
+	loaded.tlsMinVersion = tlsMinVersion;
 	loaded.tlsVerifyPeers = tlsVerifyPeers;
 	loaded.endpointType = endpointType;
 
@@ -325,6 +375,7 @@ ACTOR Future<LoadedTLSConfig> TLSConfig::loadAsync(const TLSConfig* self) {
 	}
 
 	loaded.tlsPassword = self->tlsPassword;
+	loaded.tlsMinVersion = self->tlsMinVersion;
 	loaded.tlsVerifyPeers = self->tlsVerifyPeers;
 	loaded.endpointType = self->endpointType;
 

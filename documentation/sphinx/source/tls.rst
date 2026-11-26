@@ -9,7 +9,7 @@ Introduction
 
 Transport Layer Security (TLS) and its predecessor, Secure Sockets Layer (SSL), are protocols designed to provide communication security over public networks. Users exchange a symmetric session key that is used to encrypt data exchanged between the parties.
 
-By default, a FoundationDB cluster uses *unencrypted* connections among client and server processes. This document describes the `Transport Layer Security <http://en.wikipedia.org/wiki/Transport_Layer_Security>`_ (TLS) capabilities of FoundationDB, which enable security and authentication through a public/private key infrastructure. TLS is compiled into each FoundationDB binary. This document will describe the basic TLS capabilities of FoundationDB and document its implementation, which is based on `LibreSSL <https://www.libressl.org/>`_. TLS-enabled servers will only communicate with other TLS-enabled servers and TLS-enabled clients. Therefore, a cluster's machines must all enable TLS in order for TLS to be used.
+By default, a FoundationDB cluster uses *unencrypted* connections among client and server processes. This document describes the `Transport Layer Security <http://en.wikipedia.org/wiki/Transport_Layer_Security>`_ (TLS) capabilities of FoundationDB, which enable security and authentication through a public/private key infrastructure. TLS is compiled into each FoundationDB binary. This document will describe the basic TLS capabilities of FoundationDB and document its implementation, which is based on OpenSSL. TLS-enabled servers will only communicate with other TLS-enabled servers and TLS-enabled clients. Therefore, a cluster's machines must all enable TLS in order for TLS to be used.
 
 
 Setting Up FoundationDB to use TLS
@@ -107,6 +107,8 @@ Command-line Option      Client Option        Environment Variable         Purpo
 ``tls_ca_file``          ``TLS_ca_path``      ``FDB_TLS_CA_FILE``          Path to the file containing the CA certificates
                                                                            to trust
 ======================== ==================== ============================ ==================================================
+
+The minimum accepted TLS protocol version can be configured for server processes with ``tls-min-version`` in the ``[fdbserver]`` section of ``foundationdb.conf`` or with the ``--tls-min-version`` command-line option. The ``FDB_TLS_MIN_VERSION`` environment variable is honored by all FDB processes and client libraries. Valid values are ``TLSv1``, ``TLSv1.1``, ``TLSv1.2`` and ``TLSv1.3``. If unset, the minimum is taken from the OpenSSL configuration (``MinProtocol``), with a fallback to TLS 1.0. The effective minimum is the higher of this setting and the OpenSSL system policy.
 
 The value for each setting can be specified in more than one way.  The actual valued used is determined in the following order:
 
