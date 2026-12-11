@@ -2605,7 +2605,10 @@ std::string cleanPath(std::string const& path) {
 bool relativePathIsContained(const std::string& path) {
 	const std::string unixPath{ [&path] {
 		std::string s{ path };
-		std::ranges::replace(s, CANONICAL_PATH_SEPARATOR, '/');
+		// NOTE(owtech): the build image ships clang/libc++ 13, which has no ranges
+		// algorithms (upstream 7.4.x assumes libc++ >= 15 here). Keep std::replace
+		// until the build image is upgraded.
+		std::replace(s.begin(), s.end(), CANONICAL_PATH_SEPARATOR, '/');
 		return s;
 	}() };
 	if (!unixPath.empty() && unixPath[0] == '/') {
